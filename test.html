@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Index doctor tests</title>
+<style>body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; } .bad { color: #b00020; font-weight: 700; }</style>
+<h1 id="sum">Running</h1>
+<ol id="out"></ol>
+<script src="index-doctor.js"></script>
+<script>
+const SITE = "https://shop.example";
+let count = 0, bad = 0;
+function test(title, got, want) {
+  const good = got === want; count++;
+  if (!good) bad++;
+  document.getElementById("out").insertAdjacentHTML("beforeend", `<li class="${good ? "" : "bad"}"></li>`);
+  document.getElementById("out").lastChild.textContent = title + (good ? "" : ` (got "${got}", wanted "${want}")`);
+}
+
+// robots.txt: text, address, allowed? Several come from Google's own list of examples.
+const may = (text, path) => { const r = indexDoctor.rule(text, SITE + path); return !r || r.allow; };
+const ALL = "User-agent: *\n";
+for (const [title, text, path, want] of [
+  ["an empty file allows everything", "", "/a", true],
+  ["Disallow: / blocks everything", ALL + "Disallow: /", "/a", false],
+  ["an empty Disallow allows everything", ALL + "Disallow:", "/a", true],
+  ["/fish matches /fish.html", ALL + "Disallow: /fish", "/fish.html", false],
+  ["/fish does not match /Fish", ALL + "Disallow: /fish", "/Fish.asp", true],
+  ["/fish/ does not match /fish", ALL + "Disallow: /fish/", "/fish", true],
+  ["/*.php$ matches /folder/file.php", ALL + "Disallow: /*.php$", "/folder/file.php", false],
+  ["/*.php$ does not match /file.php?x=1", ALL + "Disallow: /*.php$", "/file.php?x=1", true],
+  ["the longer rule wins", ALL + "Allow: /p\nDisallow: /", "/page", true],
+  ["with equal length, allow wins", ALL + "Allow: /folder\nDisallow: /folder", "/folder/page", true],
+  ["a longer disallow wins", ALL + "Allow: /page\nDisallow: /*.htm", "/page.htm", false],
+  ["Googlebot follows its own group only", ALL + "Disallow: /\n\nUser-agent: Googlebot\nDisallow: /cart", "/a", true],
+  ["a group for two bots", "User-agent: Bingbot\nUser-agent: Googlebot\nDisallow: /x", "/x", false],
+  ["a group for another bot", "User-agent: Bingbot\nDisallow: /", "/a", true],
+  ["comments are ignored", ALL + "Disallow: /a # old", "/a", false],
+  ["the WordPress default", ALL + "Disallow: /wp-admin/\nAllow: /wp-admin/admin-ajax.php", "/wp-admin/admin-ajax.php", true]
+]) test("robots.txt: " + title, may(text, path), want);
+
+// the page itself
+const GOOD = '<title>Boots</title><meta name="description" content="Warm boots">';
+const look = (head, extra = {}, body = "") => indexDoctor.inspect({ url: SITE + "/boots?utm_source=mail", doc: new DOMParser().parseFromString(`<head>${head}</head><body>${body}`, "text/html"), ...extra }).map((p) => p.id + ":" + p.level).join();
+for (const [title, want, ...args] of [
+  ["a healthy page", "", GOOD],
+  ["noindex", "noindex:stop", GOOD + '<meta name="robots" content="noindex, follow">'],
+  ["none means noindex too", "noindex:stop", GOOD + '<meta name="ROBOTS" content="NONE">'],
+  ["noindex for Googlebot only", "noindex:stop", GOOD + '<meta name="googlebot" content="noindex">'],
+  ["noindex for another bot", "", GOOD + '<meta name="bingbot" content="noindex">'],
+  ["max-image-preview is harmless", "", GOOD + '<meta name="robots" content="index, max-image-preview:large">'],
+  ["noindex in the header", "header:stop", GOOD, { xRobots: "noindex" }],
+  ["the header names another bot", "", GOOD, { xRobots: "otherbot: noindex, nofollow" }],
+  ["the header names Googlebot", "header:stop", GOOD, { xRobots: "otherbot: nofollow, googlebot: noindex" }],
+  ["robots.txt hides the noindex", "robots:stop,noindex:stop,conflict:check", GOOD + '<meta name="robots" content="noindex">', { robots: ALL + "Disallow: /" }],
+  ["robots.txt is missing", "", GOOD, { robotsStatus: 404 }],
+  ["robots.txt gives a server error", "robots:stop", GOOD, { robotsStatus: 503 }],
+  ["a page that is not found", "status:stop", GOOD, { status: 404 }],
+  ["a canonical to itself", "", GOOD + '<link rel="canonical" href="https://www.shop.example/boots/">'],
+  ["a relative canonical", "", GOOD + '<link rel="canonical" href="/boots">'],
+  ["a canonical to the staging site", "canonical:stop", GOOD + '<link rel="canonical" href="https://staging.shop.example/boots">'],
+  ["a canonical to another page", "canonical:check", GOOD + '<link rel="canonical" href="/shoes">'],
+  ["two different canonicals", "canonical-many:check", GOOD + '<link rel="canonical" href="/boots"><link rel="canonical" href="/shoes">'],
+  ["a canonical in the body", "canonical-body:check", GOOD, {}, '<p>Text</p><link rel="canonical" href="/boots">'],
+  ["no title and no description", "title:weak,description:weak", ""]
+]) test(title, look(...args), want);
+document.getElementById("sum").textContent = bad ? `${bad} of ${count} failed` : `All ${count} tests pass`;
+</script>
